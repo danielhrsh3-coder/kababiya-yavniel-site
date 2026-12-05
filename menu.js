@@ -126,14 +126,21 @@
     try { var v = JSON.parse(global.localStorage.getItem(VOTED_KEY) || '{}'); return v && typeof v === 'object' ? v : {}; }
     catch (e) { return {}; }
   }
-  function votedScore(id) {
+  /* ההצבעה השמורה במכשיר: s = הציון, v = מזהה ההצבעה בשרת (נדרש כדי לשנות או לבטל) */
+  function votedRec(id) {
     var v = votedMap()[id];
-    if (!v || !v.t || Date.now() - v.t > VOTE_DAYS * 864e5) return 0;
-    return v.s || 0;
+    if (!v || !v.t || !v.s || Date.now() - v.t > VOTE_DAYS * 864e5) return null;
+    return v;
   }
-  function markVoted(id, score) {
+  function votedScore(id) { var v = votedRec(id); return v ? v.s : 0; }
+  function markVoted(id, score, voteId) {
     var m = votedMap();
-    m[id] = { s: score, t: Date.now() };
+    m[id] = { s: score, t: Date.now(), v: voteId || '' };
+    try { global.localStorage.setItem(VOTED_KEY, JSON.stringify(m)); } catch (e) {}
+  }
+  function clearVoted(id) {
+    var m = votedMap();
+    delete m[id];
     try { global.localStorage.setItem(VOTED_KEY, JSON.stringify(m)); } catch (e) {}
   }
   /* בחיבור חי מדרגים רק מנות שכבר שמורות במסד (לא את התפריט הסטטי לגיבוי) */
@@ -142,20 +149,26 @@
     return Store.live ? /^[0-9a-f-]{36}$/i.test(d.id) : true;
   }
 
-  function rateHTML(d) {
-    if (!canRate(d)) return '';
-    var mine = votedScore(d.id);
-    if (mine) {
-      return '<div class="dish-rate is-done" data-rate="' + esc(d.id) + '">' +
-        '<span class="dish-rate-thanks">' + FACES[mine - 1] + ' תודה על הדירוג!</span></div>';
-    }
-    return '<div class="dish-rate" data-rate="' + esc(d.id) + '">' +
-      '<span class="dish-rate-q">איך היה?</span>' +
-      '<span class="dish-rate-faces" role="group" aria-label="דירוג ' + esc(d.name) + '">' +
+  function facesHTML(name) {
+    return '<span class="dish-rate-faces" role="group" aria-label="דירוג ' + esc(name) + '">' +
       FACES.map(function (f, i) {
         return '<button type="button" class="dish-rate-btn" data-score="' + (i + 1) + '" aria-label="' + FACE_NAMES[i] + '" title="' + FACE_NAMES[i] + '">' + f + '</button>';
-      }).join('') +
-      '</span></div>';
+      }).join('') + '</span>';
+  }
+  /* מצב מנוחה: או שורת "איך היה?" בלבד, או האישור עם "לשנות" ו"לבטל" */
+  function rateInner(id) {
+    var mine = votedRec(id);
+    if (mine) {
+      return '<span class="dish-rate-thanks">' + FACES[mine.s - 1] + ' תודה! הדירוג שלך נשמר</span>' +
+        (mine.v ? '<span class="dish-rate-opts">' +
+          '<button type="button" class="dish-rate-opt dish-rate-change">לשנות</button>' +
+          '<button type="button" class="dish-rate-opt dish-rate-cancel">לבטל</button></span>' : '');
+    }
+    return '<button type="button" class="dish-rate-open" aria-expanded="false">איך היה?</button>';
+  }
+  function rateHTML(d) {
+    if (!canRate(d)) return '';
+    return '<div class="dish-rate' + (votedRec(d.id) ? ' is-done' : '') + '" data-rate="' + esc(d.id) + '" data-name="' + esc(d.name) + '">' + rateInner(d.id) + '</div>';
   }
 
   function topRank(id) {
@@ -380,12 +393,44 @@
   });
 
   /* ---------- לחיצה על אימוג'י ---------- */
+  function paint(box, id, msg) {
+    box.className = 'dish-rate' + (votedRec(id) ? ' is-done' : '');
+    box.removeAttribute('data-changing');
+    box.innerHTML = rateInner(id) + (msg ? '<span class="dish-rate-msg" role="status">' + esc(msg) + '</span>' : '');
+  }
+
+  function missingFn(e) { return e && (e.status === 404 || e.status === 400 && /retract_vote/.test(e.message || '')); }
+
   function sendVote(box, id, score, comment) {
-    markVoted(id, score);
-    box.className = 'dish-rate is-done';
-    box.innerHTML = '<span class="dish-rate-thanks">' + FACES[score - 1] + ' תודה על הדירוג!</span>';
-    Store.vote(id, score, comment).catch(function (e) {
-      if (global.console) console.warn('vote failed', e);
+    var old = votedRec(id);
+    var changing = !!old;
+    var newV = Store.newVoteId();
+    var retracted = false;
+    box.className = 'dish-rate';
+    box.innerHTML = '<span class="dish-rate-msg" role="status">שומר…</span>';
+    /* קודם מורידים את ההצבעה הקודמת, ואז מוסיפים את החדשה, כדי שלא תיספר פעמיים */
+    (old && old.v ? Store.unvote(old.v).then(function () { retracted = true; }) : Promise.resolve())
+      .then(function () { return Store.vote(id, score, comment, newV); })
+      .then(function () {
+        markVoted(id, score, newV);
+        paint(box, id);
+      }, function (e) {
+        if (global.console) console.warn('vote failed', e);
+        if (retracted) clearVoted(id);
+        paint(box, id, missingFn(e) && changing && !retracted ? 'השינוי עוד לא פעיל, נסו שוב מאוחר יותר.' : 'לא הצלחנו לשמור. בדקו שיש אינטרנט ונסו שוב.');
+      });
+  }
+
+  function cancelVote(box, id) {
+    var rec = votedRec(id);
+    if (!rec || !rec.v) { paint(box, id); return; }
+    box.innerHTML = '<span class="dish-rate-msg" role="status">מבטל…</span>';
+    Store.unvote(rec.v).then(function () {
+      clearVoted(id);
+      paint(box, id, 'הדירוג בוטל');
+    }, function (e) {
+      if (global.console) console.warn('unvote failed', e);
+      paint(box, id, 'לא הצלחנו לבטל. נסו שוב מאוחר יותר.');
     });
   }
 
@@ -406,13 +451,34 @@
   }
 
   doc.addEventListener('click', function (e) {
-    if (state.edit) return;
-    var b = e.target.closest ? e.target.closest('.dish-rate-btn') : null;
+    if (state.edit || !e.target.closest) return;
+    var box = e.target.closest('.dish-rate');
+    if (!box) return;
+    var id = box.getAttribute('data-rate');
+    var t = e.target;
+
+    var open = t.closest('.dish-rate-open');
+    if (open) {
+      var faces = box.querySelector('.dish-rate-faces');
+      if (faces) { faces.parentNode.removeChild(faces); open.setAttribute('aria-expanded', 'false'); }
+      else { box.insertAdjacentHTML('beforeend', facesHTML(box.getAttribute('data-name') || '')); open.setAttribute('aria-expanded', 'true'); }
+      return;
+    }
+    if (t.closest('.dish-rate-change')) {
+      box.className = 'dish-rate';
+      box.setAttribute('data-changing', '1');
+      box.innerHTML = facesHTML(box.getAttribute('data-name') || '') +
+        '<button type="button" class="dish-rate-opt dish-rate-back">חזרה</button>';
+      return;
+    }
+    if (t.closest('.dish-rate-back')) { paint(box, id); return; }
+    if (t.closest('.dish-rate-cancel')) { cancelVote(box, id); return; }
+
+    var b = t.closest('.dish-rate-btn');
     if (!b) return;
-    var box = b.closest('.dish-rate');
-    var id = box && box.getAttribute('data-rate');
     var score = Number(b.getAttribute('data-score'));
-    if (!id || !(score >= 1 && score <= 5) || votedScore(id)) return;
+    if (!id || !(score >= 1 && score <= 5)) return;
+    if (votedRec(id) && !box.getAttribute('data-changing')) return;
     if (score <= 3) askComment(box, id, score); else sendVote(box, id, score, '');
   });
 
@@ -505,10 +571,10 @@
     adminAssets = new Promise(function (resolve, reject) {
       var link = doc.createElement('link');
       link.rel = 'stylesheet';
-      link.href = 'admin.css?v=20261126e';
+      link.href = 'admin.css?v=20261205a';
       doc.head.appendChild(link);
       var s = doc.createElement('script');
-      s.src = 'admin.js?v=20261126e';
+      s.src = 'admin.js?v=20261205a';
       s.onload = resolve;
       s.onerror = function () { adminAssets = null; reject(new Error('admin.js')); };
       doc.body.appendChild(s);

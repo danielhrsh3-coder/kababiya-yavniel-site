@@ -375,8 +375,22 @@
   }
 
   /* דירוג אימוג'י למנה: הציבור רק שולח, רק הבעלים קורא */
-  function liveVote(dishId, score, comment) {
-    return rest('POST', '/rest/v1/dish_votes', { dish_id: dishId, score: score, comment: comment || '' }, { Prefer: 'return=minimal' });
+  function liveVote(dishId, score, comment, voteId) {
+    var body = { dish_id: dishId, score: score, comment: comment || '' };
+    if (voteId) body.id = voteId;   // המזהה נוצר במכשיר, כדי שאפשר יהיה לבטל או לשנות את ההצבעה
+    return rest('POST', '/rest/v1/dish_votes', body, { Prefer: 'return=minimal' });
+  }
+  function liveUnvote(voteId) {
+    return rest('POST', '/rest/v1/rpc/retract_vote', { p_id: voteId });
+  }
+  function uuid() {
+    var c = global.crypto;
+    if (c && c.randomUUID) return c.randomUUID();
+    var b = new Uint8Array(16);
+    c.getRandomValues(b);
+    b[6] = (b[6] & 0x0f) | 0x40; b[8] = (b[8] & 0x3f) | 0x80;
+    var h = Array.prototype.map.call(b, function (x) { return ('0' + x.toString(16)).slice(-2); }).join('');
+    return h.slice(0, 8) + '-' + h.slice(8, 12) + '-' + h.slice(12, 16) + '-' + h.slice(16, 20) + '-' + h.slice(20);
   }
   function liveLoadVotes() {
     return rest('GET', '/rest/v1/dish_votes?select=id,dish_id,score,comment,created_at&order=created_at.desc&limit=10000')
@@ -554,9 +568,9 @@
   }
 
   function demoList(key) { var v = lsGet(key); return Array.isArray(v) ? v : []; }
-  function demoVote(dishId, score, comment) {
+  function demoVote(dishId, score, comment, voteId) {
     var v = demoList('demo_votes');
-    v.unshift({ id: newId(), dish_id: dishId, score: score, comment: comment || '', created_at: new Date().toISOString() });
+    v.unshift({ id: voteId || newId(), dish_id: dishId, score: score, comment: comment || '', created_at: new Date().toISOString() });
     lsSet('demo_votes', v);
     return Promise.resolve(null);
   }
@@ -647,7 +661,13 @@
     loadFeedback: function () { return LIVE ? liveLoadFeedback() : Promise.resolve([]); },
     markFeedbackSeen: function () { return LIVE ? liveMarkFeedbackSeen() : Promise.resolve(null); },
     deleteFeedback: function (id) { return LIVE ? liveDeleteFeedback(id) : Promise.resolve(null); },
-    vote: function (dishId, score, comment) { return LIVE ? liveVote(dishId, score, comment) : demoVote(dishId, score, comment); },
+    vote: function (dishId, score, comment, voteId) { return LIVE ? liveVote(dishId, score, comment, voteId) : demoVote(dishId, score, comment, voteId); },
+    newVoteId: function () { return LIVE ? uuid() : newId(); },
+    unvote: function (voteId) {
+      if (LIVE) return liveUnvote(voteId);
+      lsSet('demo_votes', demoList('demo_votes').filter(function (x) { return x.id !== voteId; }));
+      return Promise.resolve(null);
+    },
     loadVotes: function () { return LIVE ? liveLoadVotes() : Promise.resolve(demoList('demo_votes')); },
     deleteVote: function (id) {
       if (LIVE) return liveDeleteVote(id);

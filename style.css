@@ -1114,6 +1114,21 @@ body.ed-on .fb-box { display: none; }
   transition: transform .15s, filter .15s, opacity .15s;
 }
 .dish-rate-btn:hover, .dish-rate-btn:focus-visible { filter: none; opacity: 1; transform: scale(1.18); outline: none; background: rgba(245,158,11,.12); }
+.dish-rate-open {
+  min-height: 36px; padding: 4px 2px;
+  background: transparent; border: 0; cursor: pointer;
+  font: 500 14px 'Heebo', sans-serif;
+  color: #7cc4f0; text-decoration: underline; text-underline-offset: 3px;
+}
+.dish-rate-open:hover, .dish-rate-open:focus-visible { color: #a9dcf8; outline: none; }
+.dish-rate-opts { display: inline-flex; gap: 6px; }
+.dish-rate-opt {
+  min-height: 34px; padding: 0 12px; border-radius: 8px; cursor: pointer;
+  background: transparent; color: #cfc7ba; border: 1px solid #5a5045;
+  font: 700 13.5px 'Heebo', sans-serif;
+}
+.dish-rate-opt:hover, .dish-rate-opt:focus-visible { border-color: var(--gold); color: var(--gold-light); outline: none; }
+.dish-rate-msg { font-size: 13.5px; color: #cfc7ba; }
 .dish-rate-thanks { font-size: 14px; color: var(--gold-light); font-weight: 700; }
 .dish-rate.is-asking { flex-direction: column; align-items: stretch; gap: 6px; width: 100%; }
 .dish-rate-chosen { font-size: 24px; line-height: 1; }
