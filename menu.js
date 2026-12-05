@@ -120,7 +120,6 @@
   var FACES = ['😞', '😕', '😐', '🙂', '😁'];
   var FACE_NAMES = ['לא טעים', 'ככה ככה', 'בסדר', 'טעים', 'מעולה'];
   var VOTED_KEY = 'kababia_votes';
-  var VOTE_DAYS = 30;
 
   function votedMap() {
     try { var v = JSON.parse(global.localStorage.getItem(VOTED_KEY) || '{}'); return v && typeof v === 'object' ? v : {}; }
@@ -129,7 +128,7 @@
   /* ההצבעה השמורה במכשיר: s = הציון, v = מזהה ההצבעה בשרת (נדרש כדי לשנות או לבטל) */
   function votedRec(id) {
     var v = votedMap()[id];
-    if (!v || !v.t || !v.s || Date.now() - v.t > VOTE_DAYS * 864e5) return null;
+    if (!v || !v.s) return null;   // בלי תפוגה: אפשר לשנות או לבטל בכל זמן
     return v;
   }
   function votedScore(id) { var v = votedRec(id); return v ? v.s : 0; }
@@ -443,11 +442,13 @@
       '<span class="dish-rate-actions">' +
         '<button type="button" class="dish-rate-send">שליחה</button>' +
         '<button type="button" class="dish-rate-skip">בלי הערה</button>' +
+        '<button type="button" class="dish-rate-skip dish-rate-undo">חזרה</button>' +
       '</span>';
     var ta = box.querySelector('textarea');
     try { ta.focus({ preventScroll: true }); } catch (e) {}
     box.querySelector('.dish-rate-send').addEventListener('click', function () { sendVote(box, id, score, ta.value.trim().slice(0, 400)); });
     box.querySelector('.dish-rate-skip').addEventListener('click', function () { sendVote(box, id, score, ''); });
+    box.querySelector('.dish-rate-undo').addEventListener('click', function () { paint(box, id); });
   }
 
   doc.addEventListener('click', function (e) {
@@ -571,10 +572,10 @@
     adminAssets = new Promise(function (resolve, reject) {
       var link = doc.createElement('link');
       link.rel = 'stylesheet';
-      link.href = 'admin.css?v=20261205a';
+      link.href = 'admin.css?v=20261205b';
       doc.head.appendChild(link);
       var s = doc.createElement('script');
-      s.src = 'admin.js?v=20261205a';
+      s.src = 'admin.js?v=20261205b';
       s.onload = resolve;
       s.onerror = function () { adminAssets = null; reject(new Error('admin.js')); };
       doc.body.appendChild(s);
